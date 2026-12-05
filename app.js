@@ -9,6 +9,8 @@
    -------------------------------------------------------------------------- */
 
 const STORAGE_KEY = 'edh_life_counter_v1';
+// 画面に出すバージョン。更新したら sw.js の CACHE と揃えて上げる
+const APP_VERSION = 'v15';
 const MAX_PLAYERS = 6;
 const MAX_COMMANDERS = 2;
 const HISTORY_LIMIT = 300;
@@ -1476,6 +1478,16 @@ function renderSettings() {
   });
   fData.appendChild(wipe);
   body.appendChild(fData);
+
+  // --- アプリ情報 ---
+  const fInfo = field('アプリ情報');
+  fInfo.appendChild(el('div', 'ver-line', `バージョン ${APP_VERSION}`));
+  const chk = el('button', 'btn', '更新を確認');
+  chk.addEventListener('click', checkForUpdate);
+  fInfo.appendChild(chk);
+  fInfo.appendChild(el('div', 'note',
+    '新しい版が見つかると自動で取り込み、「開き直すと反映」と通知します。オフライン中は確認できません。'));
+  body.appendChild(fInfo);
 }
 
 async function applyStartingLife(v) {
@@ -1542,9 +1554,41 @@ renderClock();
 refreshWakeLock();
 
 // オフライン動作用の Service Worker (http/https で配信した場合のみ)
+let swReg = null;
+let updateReady = false;
+
+function notifyUpdateReady() {
+  if (updateReady) return;
+  updateReady = true;
+  toast('新しいバージョンを取り込みました。アプリを開き直すと反映されます');
+}
+
+async function checkForUpdate() {
+  if (updateReady) { location.reload(); return; }
+  if (!swReg) { toast('この起動方法では更新を確認できません'); return; }
+  if (!navigator.onLine) { toast('オフラインのため確認できません'); return; }
+  try {
+    await swReg.update();
+    // 新しい版があれば updatefound → 取り込み完了で notifyUpdateReady が呼ばれる
+    if (!swReg.installing && !swReg.waiting) toast(`最新です (${APP_VERSION})`);
+    else toast('新しいバージョンを取り込んでいます…');
+  } catch {
+    toast('更新を確認できませんでした');
+  }
+}
+
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('sw.js').catch(err =>
-      console.warn('Service Worker を登録できませんでした', err));
+    navigator.serviceWorker.register('sw.js').then(reg => {
+      swReg = reg;
+      // 既に旧版で動いている状態で新しい版が来たときだけ通知する (初回インストールは除く)
+      reg.addEventListener('updatefound', () => {
+        const w = reg.installing;
+        if (!w || !navigator.serviceWorker.controller) return;
+        w.addEventListener('statechange', () => {
+          if (w.state === 'activated') notifyUpdateReady();
+        });
+      });
+    }).catch(err => console.warn('Service Worker を登録できませんでした', err));
   });
 }

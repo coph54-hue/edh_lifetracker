@@ -1,7 +1,7 @@
 /* オフライン動作用 Service Worker: アプリシェルをキャッシュして常にオフラインで起動できるようにする */
 'use strict';
 
-const CACHE = 'edh-life-counter-v14';
+const CACHE = 'edh-life-counter-v15';
 const ASSETS = [
   './',
   './index.html',
@@ -16,7 +16,8 @@ const ASSETS = [
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE)
-      .then(cache => cache.addAll(ASSETS))
+      // HTTP キャッシュに残った古いファイルを掴まないよう、必ずサーバーから取り直す
+      .then(cache => cache.addAll(ASSETS.map(u => new Request(u, { cache: 'reload' }))))
       .then(() => self.skipWaiting())
   );
 });
