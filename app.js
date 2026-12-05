@@ -10,7 +10,7 @@
 
 const STORAGE_KEY = 'edh_life_counter_v1';
 // 画面に出すバージョン。更新したら sw.js の CACHE と揃えて上げる
-const APP_VERSION = 'v15';
+const APP_VERSION = 'v16';
 const MAX_PLAYERS = 6;
 const MAX_COMMANDERS = 2;
 const HISTORY_LIMIT = 300;
@@ -155,6 +155,7 @@ function defaultState() {
       showMonarch: true,
       showAscend: true,
       showFortitude: true,
+      showDrain: true,        // 「他−1」(自分以外のライフ −1) ボタン
       phoneMode: false,
       cmdDmgPlusLeft: true,   // 統率者ダメージは ＋ を左に (ダメージ＝左タップでライフと揃える)
       taxPlusLeft: false,     // 統率者税は従来どおり − が左
@@ -318,6 +319,17 @@ function buildHead(i, ref) {
   ref.partner = flag('partner', 'Ⅱ', '共闘');
   ref.partner.classList.add('setup');
   count++;
+
+  // 自分以外の全員のライフを −1 (「各対戦相手は 1 点のライフを失う」用)。
+  // 状態のトグルではなく操作なので、フラグとは見た目を変えて最後に置く。
+  // アイコンのみ表示に落ちても意味が通るよう、文字はラベルではなく常に出す側に入れる。
+  if (S.settings.showDrain) {
+    const drain = el('button', 'flag drain');
+    Object.assign(drain.dataset, { act: 'drain', p: String(i), rep: '0' });   // 一度に全員が減るので長押し連打はさせない
+    drain.title = '自分以外のプレイヤーのライフを −1';
+    drain.appendChild(el('span', 'ico', '他−1'));
+    head.appendChild(drain);
+  }
 
   head.dataset.flags = String(count);
   return head;
@@ -793,6 +805,21 @@ function doAction(node) {
       if (p.tax[c] !== from) pushHistory({ act: 'tax', p: i, c, from, to: p.tax[c] });
       break;
     }
+    case 'drain': {
+      // 自分以外の全員のライフを −1。履歴は 1 件にまとめ、「戻す」1 回で全員分を戻す
+      const items = [];
+      activePlayers().forEach((op, j) => {
+        if (j === i) return;
+        const from = op.life;
+        op.life = clamp(from - 1, -999, 9999);
+        if (op.life !== from) {
+          items.push({ p: j, from, to: op.life });
+          noteLifeChange(j, op.life - from);
+        }
+      });
+      if (items.length) pushHistory({ act: 'drain', p: i, items });
+      break;
+    }
     case 'monarch': {
       const from = S.monarch;
       const to = from === i ? null : i;
@@ -863,6 +890,12 @@ function undo() {
     case 'monarch': S.monarch = e.from; break;
     case 'ascend': p.ascend = e.from; break;
     case 'fortitude': p.fortitude = e.from; break;
+    case 'drain':
+      e.items.forEach(it => {
+        S.players[it.p].life = it.from;
+        noteLifeChange(it.p, it.from - it.to);
+      });
+      break;
   }
   update();
   save();
@@ -894,6 +927,12 @@ function describe(e) {
     case 'monarch': return { who: e.to == null ? '—' : nameOf(e.to), what: '統治者', delta: 0, tail: e.to == null ? '解除' : '獲得' };
     case 'ascend': return { who: nameOf(e.p), what: '昇殿', delta: 0, tail: e.to ? 'ON' : 'OFF' };
     case 'fortitude': return { who: nameOf(e.p), what: '不屈の物語', delta: 0, tail: e.to ? 'ON' : 'OFF' };
+    case 'drain': return {
+      who: nameOf(e.p),
+      what: '自分以外のライフ',
+      delta: -1,
+      tail: e.items.map(it => `${nameOf(it.p)} ${it.from} → ${it.to}`).join(' / '),
+    };
     default: return { who: '', what: e.act, delta: 0, tail: '' };
   }
 }
@@ -1432,6 +1471,9 @@ function renderSettings() {
     v => { st.showAscend = v; buildBoard(); save(); }));
   fVis.appendChild(toggleRow('不屈の物語', null, () => st.showFortitude,
     v => { st.showFortitude = v; buildBoard(); save(); }));
+  fVis.appendChild(toggleRow('「他−1」ボタン', '自分以外のプレイヤー全員のライフを 1 タップで −1 します',
+    () => st.showDrain,
+    v => { st.showDrain = v; buildBoard(); save(); }));
   fVis.appendChild(el('div', 'note', '使わないカウンターを隠すと、1つあたりのボタンが大きくなり押しやすくなります。'));
   body.appendChild(fVis);
 
